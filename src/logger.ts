@@ -17,11 +17,24 @@ export interface LoggerConfig {
   logLevel: LogLevel;
   debugMessageMaxLength?: number;
   sink?: LoggerSink;
+  /** Also receives every logged entry, e.g. to write it to a file. */
+  entryWriter?: LogEntryWriter;
 }
 
 export interface LoggerSink {
   stdout: (line: string) => void;
   stderr: (line: string) => void;
+}
+
+/** One log line before it is serialized. */
+export type LogEntry = Record<string, unknown>;
+
+/** Fields a logger adds to every line it writes. */
+export type LogContext = Record<string, unknown>;
+
+export interface LogEntryWriter {
+  /** `line` is the entry serialized exactly as it went to stdout or stderr. */
+  write(entry: LogEntry, line: string): void;
 }
 
 const defaultLoggerSink: LoggerSink = {
@@ -34,6 +47,15 @@ const defaultLoggerSink: LoggerSink = {
 };
 
 let loggerSink: LoggerSink = defaultLoggerSink;
+let entryWriter: LogEntryWriter | undefined;
+
+/**
+ * Lines logged before the first configureLogger call, such as those from
+ * loading the config, which has to finish before an entry writer can exist.
+ * They are handed to the writer once it is configured.
+ */
+const MAX_EARLY_ENTRIES = 100;
+let earlyEntries: { entry: LogEntry; line: string }[] | undefined = [];
 
 export function isLogLevel(value: string): value is LogLevel {
   return (LOG_LEVELS as readonly string[]).includes(value);
@@ -84,6 +106,11 @@ export function configureLogger(config: Partial<LoggerConfig> = {}): void {
   setLogLevel(logLevel ?? DEFAULT_LOG_LEVEL);
   setDebugMessageMaxLength(resolveDebugMessageMaxLength(config));
   setLoggerSink(sink ?? defaultLoggerSink);
+  entryWriter = config.entryWriter;
+
+  const early = earlyEntries ?? [];
+  earlyEntries = undefined;
+  for (const { entry, line } of early) entryWriter?.write(entry, line);
 }
 
 function truncateMessage(raw: string): string {
@@ -140,43 +167,88 @@ function buildOcppFrameDebugExtra(
   };
 }
 
-function log(level: LogLevel, tag: string, message: string, extra?: object) {
+function log(
+  level: LogLevel,
+  tag: string,
+  context: LogContext,
+  message: string,
+  extra?: object
+) {
   if (LEVEL_WEIGHT[level] < LEVEL_WEIGHT[minLevel]) return;
 
-  const entry: Record<string, unknown> = {
-    time: new Date().toISOString(),
-    level,
-    tag,
-    msg: message,
-    ...extra,
-  };
+  // The logger's context goes after a call's own fields so they can't
+  // overwrite it: the file writer picks the folder from chargePointId, and a
+  // line must not land in another charger's log by accident. The core fields
+  // are set again last for the same reason (time picks the file's date), and
+  // keep their place at the start of the line.
+  const core = { time: formatLocalTime(new Date()), level, tag, msg: message };
+  const entry: LogEntry = Object.assign(
+    { ...core, ...extra, ...context },
+    core
+  );
 
   const line = JSON.stringify(entry);
 
   if (level === "error") loggerSink.stderr(line);
   else loggerSink.stdout(line);
+
+  entryWriter?.write(entry, line);
+  if (earlyEntries && earlyEntries.length < MAX_EARLY_ENTRIES) {
+    earlyEntries.push({ entry, line });
+  }
 }
 
-export function createLogger(tag: string) {
+const pad = (value: number, length = 2) => String(value).padStart(length, "0");
+
+/** `YYYY-MM-DD` in the local time zone (TZ). */
+export function localDate(date: Date): string {
+  return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * ISO 8601 in the local time zone with its offset, such as
+ * `2026-12-02T23:04:51.589+02:00`: readable next to a local clock, and still
+ * one exact moment. A line's date is the date of the log file it goes to.
+ */
+export function formatLocalTime(date: Date): string {
+  const offset = -date.getTimezoneOffset();
+  const sign = offset < 0 ? "-" : "+";
+  const offsetHours = pad(Math.floor(Math.abs(offset) / 60));
+  const offsetMinutes = pad(Math.abs(offset) % 60);
+
+  return (
+    `${localDate(date)}T${pad(date.getHours())}:${pad(date.getMinutes())}:` +
+    `${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}` +
+    `${sign}${offsetHours}:${offsetMinutes}`
+  );
+}
+
+/**
+ * A logger whose lines carry `tag` (the part of the proxy that wrote them)
+ * and every field in `context` (what they are about, such as chargePointId).
+ */
+export function createLogger(tag: string, context: LogContext = {}) {
   return {
     debug: (msg: string, extra?: object) => {
-      log("debug", tag, msg, extra);
+      log("debug", tag, context, msg, extra);
     },
     debugOcppFrame: (
       msg: string,
       payload: string | ParsedMessage,
       extra?: object
     ) => {
-      log("debug", tag, msg, buildOcppFrameDebugExtra(payload, extra));
+      log("debug", tag, context, msg, buildOcppFrameDebugExtra(payload, extra));
     },
     info: (msg: string, extra?: object) => {
-      log("info", tag, msg, extra);
+      log("info", tag, context, msg, extra);
     },
     warn: (msg: string, extra?: object) => {
-      log("warn", tag, msg, extra);
+      log("warn", tag, context, msg, extra);
     },
     error: (msg: string, extra?: object) => {
-      log("error", tag, msg, extra);
+      log("error", tag, context, msg, extra);
     },
+    /** A logger with the same tag that adds `more` to this one's context. */
+    child: (more: LogContext) => createLogger(tag, { ...context, ...more }),
   };
 }

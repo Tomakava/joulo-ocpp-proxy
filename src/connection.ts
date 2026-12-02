@@ -204,7 +204,7 @@ export class ChargerConnection {
     private readonly store: StateStore,
     private readonly endCallback?: () => void,
   ) {
-    this.log = createLogger(chargePointId);
+    this.log = createLogger("connection", { chargePointId });
     this.chargerCalls = new ChargerCallGate<SecondaryState>({
       sendToCharger: (raw) => this.sendToCharger(raw),
       replyToSecondary: (secondary, raw) => {

@@ -1,11 +1,17 @@
 import {
+  afterEach,
   describe,
   expect,
   it,
   beforeEach,
+  vi,
 } from "vitest";
 
-import { configureLogger, createLogger } from "../../src/logger";
+import {
+  configureLogger,
+  createLogger,
+  formatLocalTime,
+} from "../../src/logger";
 import { OCPP_MSG_CALLRESULT } from "../../src/types";
 
 function parseLogEntry(line: string): Record<string, unknown> {
@@ -133,6 +139,122 @@ describe("logger", () => {
     );
   });
 
+  it("adds the logger's context to every line", () => {
+    const { sink, stdoutEntries, stderrEntries } = createSink();
+    configureLogger({ logLevel: "info", sink });
+    const logger = createLogger("connection", { chargePointId: "CP001" });
+
+    logger.info("primary connected", { url: "wss://csms.example/CP001" });
+    logger.error("primary error");
+
+    expect(parseLogEntry(stdoutEntries[0])).toMatchObject({
+      tag: "connection",
+      chargePointId: "CP001",
+      msg: "primary connected",
+      url: "wss://csms.example/CP001",
+    });
+    expect(parseLogEntry(stderrEntries[0])).toMatchObject({
+      tag: "connection",
+      chargePointId: "CP001",
+    });
+  });
+
+  it("does not let a field passed with one call overwrite the context", () => {
+    const { sink, stdoutEntries } = createSink();
+    configureLogger({ logLevel: "info", sink });
+    const logger = createLogger("connection", { chargePointId: "CP001" });
+
+    logger.info("message", { chargePointId: "OTHER" });
+
+    expect(parseLogEntry(stdoutEntries[0]).chargePointId).toBe("CP001");
+  });
+
+  it("does not let a field passed with one call overwrite time, level, tag or msg", () => {
+    const { sink, stdoutEntries } = createSink();
+    configureLogger({ logLevel: "info", sink });
+    const logger = createLogger("connection");
+
+    logger.info("message", {
+      time: "2000-01-01",
+      level: "x",
+      tag: "x",
+      msg: "x",
+    });
+
+    const line = stdoutEntries[0];
+    expect(line.startsWith('{"time":"20')).toBe(true);
+    expect(parseLogEntry(line)).toMatchObject({
+      level: "info",
+      tag: "connection",
+      msg: "message",
+    });
+    expect(parseLogEntry(line).time).not.toBe("2000-01-01");
+  });
+
+  it("adds the context to OCPP frame lines", () => {
+    const { sink, stdoutEntries } = createSink();
+    configureLogger({ logLevel: "debug", sink });
+    const logger = createLogger("connection", { chargePointId: "CP001" });
+
+    logger.debugOcppFrame("charger -> proxy", '[2,"abc","Heartbeat",{}]', {
+      url: "wss://secondary.example",
+    });
+
+    expect(parseLogEntry(stdoutEntries[0])).toMatchObject({
+      chargePointId: "CP001",
+      url: "wss://secondary.example",
+      message: '[OCPP CALL] (abc): [2,"abc","Heartbeat",{}]',
+    });
+  });
+
+  it("child() adds fields without changing the parent", () => {
+    const { sink, stdoutEntries } = createSink();
+    configureLogger({ logLevel: "info", sink });
+    const parent = createLogger("connection", { chargePointId: "CP001" });
+    const child = parent.child({ csms: "wss://secondary.example" });
+
+    child.info("from child");
+    parent.info("from parent");
+
+    expect(parseLogEntry(stdoutEntries[0])).toMatchObject({
+      tag: "connection",
+      chargePointId: "CP001",
+      csms: "wss://secondary.example",
+    });
+    expect(parseLogEntry(stdoutEntries[1])).not.toHaveProperty("csms");
+  });
+
+  it("child() can replace a field of its parent's context", () => {
+    const { sink, stdoutEntries } = createSink();
+    configureLogger({ logLevel: "info", sink });
+    const child = createLogger("proxy", { csms: "a" }).child({ csms: "b" });
+
+    child.info("message");
+
+    expect(parseLogEntry(stdoutEntries[0]).csms).toBe("b");
+  });
+
+  it("passes each logged entry and its line to the entry writer", () => {
+    const { sink, stdoutEntries } = createSink();
+    const written: { entry: Record<string, unknown>; line: string }[] = [];
+    configureLogger({
+      logLevel: "info",
+      sink,
+      entryWriter: { write: (entry, line) => written.push({ entry, line }) },
+    });
+    const logger = createLogger("connection", { chargePointId: "CP001" });
+
+    logger.debug("below the level");
+    logger.info("message");
+
+    expect(written).toHaveLength(1);
+    expect(written[0].entry).toMatchObject({
+      chargePointId: "CP001",
+      msg: "message",
+    });
+    expect(written[0].line).toBe(stdoutEntries[0]);
+  });
+
   it("writes logs to a provided sink", () => {
     const outputSink = createSink();
     configureLogger({
@@ -149,5 +271,68 @@ describe("logger", () => {
     expect(outputSink.stdoutEntries).toHaveLength(3);
     expect(outputSink.stderrEntries).toHaveLength(1);
     expect(parseLogEntry(outputSink.stderrEntries[0]).level).toBe("error");
+  });
+});
+
+describe("formatLocalTime", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const moment = new Date(Date.UTC(2026, 11, 2, 22, 30, 15, 7));
+
+  it.each([
+    ["UTC", "2026-12-02T22:30:15.007+00:00"],
+    ["Europe/Vilnius", "2026-12-03T00:30:15.007+02:00"],
+    ["America/New_York", "2026-12-02T17:30:15.007-05:00"],
+    ["America/St_Johns", "2026-12-02T19:00:15.007-03:30"],
+  ])("formats a moment in %s", (timeZone, expected) => {
+    vi.stubEnv("TZ", timeZone);
+
+    expect(formatLocalTime(moment)).toBe(expected);
+    expect(Date.parse(expected)).toBe(moment.getTime());
+  });
+
+  it("follows daylight saving time", () => {
+    vi.stubEnv("TZ", "Europe/Vilnius");
+
+    expect(formatLocalTime(new Date(Date.UTC(2026, 6, 1, 12)))).toBe(
+      "2026-07-01T15:00:00.000+03:00"
+    );
+  });
+});
+
+describe("lines logged before the logger is configured", () => {
+  it("are handed to the entry writer once it is configured", async () => {
+    vi.resetModules();
+    const logger = await import("../../src/logger");
+    const written: string[] = [];
+
+    logger.createLogger("config").info("loading config file");
+    logger.configureLogger({
+      logLevel: "info",
+      sink: { stdout: () => undefined, stderr: () => undefined },
+      entryWriter: { write: (entry) => written.push(String(entry.msg)) },
+    });
+    logger.createLogger("proxy").info("proxy listening");
+
+    expect(written).toEqual(["loading config file", "proxy listening"]);
+  });
+
+  it("are dropped when no entry writer is configured", async () => {
+    vi.resetModules();
+    const logger = await import("../../src/logger");
+    const written: string[] = [];
+    const sink = { stdout: () => undefined, stderr: () => undefined };
+
+    logger.createLogger("config").info("loading config file");
+    logger.configureLogger({ logLevel: "info", sink });
+    logger.configureLogger({
+      logLevel: "info",
+      sink,
+      entryWriter: { write: (entry) => written.push(String(entry.msg)) },
+    });
+
+    expect(written).toEqual([]);
   });
 });
