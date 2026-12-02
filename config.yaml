@@ -1,6 +1,6 @@
 name: "OCPP Mirror Proxy"
 description: "WebSocket proxy for OCPP EV charger traffic. Forwards messages to a primary CSMS and mirrors them to secondary backends, globally or per charger."
-version: "1.0.24"
+version: "1.0.25"
 slug: "joulo_ocpp_proxy"
 url: "https://github.com/tomakava/joulo-ocpp-proxy"
 arch:
@@ -9,6 +9,14 @@ arch:
 image: "ghcr.io/tomakava/joulo-ocpp-proxy"
 ports:
   9000/tcp: 9000
+# The app's own folder, mounted at /config: log files saved there can be
+# opened from /addon_configs with the Samba share or Studio Code Server apps.
+map:
+  - addon_config:rw
+# Keep log files out of Home Assistant backups. Supervisor matches each path
+# from its end, so this applies only to file names ending in .log.
+backup_exclude:
+  - "*.log"
 ports_description:
   9000/tcp: "OCPP WebSocket proxy port"
 options:
@@ -20,6 +28,8 @@ options:
   charger_mappings: []
   log_level: "info"
   log_debug_message_max_length: 120
+  log_dir: ""
+  log_retention_days: 30
 schema:
   primary_csms_url: str
   primary_csms_append_charge_point_id: bool?
@@ -39,6 +49,9 @@ schema:
   log_level: list(debug|info|warn|error)?
   # 0 disables truncation.
   log_debug_message_max_length: int(0,)?
+  log_dir: str?
+  # 0 keeps log files forever.
+  log_retention_days: int(0,36500)?
   # Deprecated: this option was named log_max_message_length up to 1.0.19.
   # Kept so an upgrade doesn't invalidate saved options; remove in a later release.
   log_max_message_length: int(1,)?

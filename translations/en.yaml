@@ -93,6 +93,16 @@ configuration:
     description: >-
       Maximum number of characters of each OCPP message shown in debug logs.
       0 shows complete messages.
+  log_dir:
+    name: Log folder
+    description: >-
+      Also save the log in daily files, one folder per charger. Use
+      /config/logs to reach them from /addon_configs with the Samba share or
+      Studio Code Server apps. Leave empty to keep logs only in the Log tab.
+  log_retention_days:
+    name: Keep log files for (days)
+    description: >-
+      Log files older than this are deleted. 0 keeps them forever.
   log_max_message_length:
     name: Debug message length limit (deprecated)
     description: >-

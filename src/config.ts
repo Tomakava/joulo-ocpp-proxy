@@ -1,4 +1,8 @@
 import { existsSync, readFileSync } from "fs";
+import { resolve } from "path";
+
+import type { FileLogWriterOptions } from "./file-log-writer";
+import { DEFAULT_LOG_RETENTION_DAYS } from "./file-log-writer";
 
 import type { LoggerConfig, LogLevel } from "./logger";
 import {
@@ -34,7 +38,11 @@ export interface Config {
   /** Mirrors wired to one specific charger, keyed by its charge point ID. */
   secondariesByCharger: Map<string, SecondaryTarget[]>;
   loggerConfig: LoggerConfig;
+  /** Set when log lines should also be written to daily files. */
+  logFiles?: LogFilesConfig;
 }
+
+export type LogFilesConfig = Pick<FileLogWriterOptions, "dir" | "retentionDays">;
 
 export interface CsmsBackend {
   url: string;
@@ -83,6 +91,8 @@ interface FileOptions {
    * can't express an empty integer.
    */
   log_debug_message_max_length?: number | string;
+  log_dir?: string;
+  log_retention_days?: number | string;
 }
 
 /** Home Assistant writes the addon options here. */
@@ -138,6 +148,11 @@ function parseFileOptions(parsed: unknown): FileOptions {
         raw.log_debug_message_max_length,
         "log_debug_message_max_length"
       ) ?? readLegacyMaxLength(raw.log_max_message_length),
+    log_dir: readString(raw.log_dir, "log_dir"),
+    log_retention_days: readScalar(
+      raw.log_retention_days,
+      "log_retention_days"
+    ),
   };
 }
 
@@ -424,6 +439,22 @@ function parseDebugMessageMaxLength(
   return parseOptionalPositiveInteger(value, DEFAULT_DEBUG_MESSAGE_MAX_LENGTH);
 }
 
+/**
+ * The Home Assistant form saves an empty field as "", so an empty value turns
+ * log files off just as an unset one does.
+ */
+function parseLogDir(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? resolve(trimmed) : undefined;
+}
+
+function parseLogRetentionDays(value: string | undefined): number {
+  if (value === undefined || value.trim() === "") {
+    return DEFAULT_LOG_RETENTION_DAYS;
+  }
+  return parseIntegerInRange(value, 0, 36500);
+}
+
 export function loadConfig(): Config {
   const file = loadFileOptions();
 
@@ -488,6 +519,19 @@ export function loadConfig(): Config {
     parseDebugMessageMaxLength
   );
 
+  const logDir: string | undefined = parseSetting(
+    "LOG_DIR",
+    "log_dir",
+    file.log_dir,
+    parseLogDir
+  );
+  const logRetentionDays: number = parseSetting(
+    "LOG_RETENTION_DAYS",
+    "log_retention_days",
+    file.log_retention_days,
+    parseLogRetentionDays
+  );
+
   const port: number = parseEnv("PORT", (value) =>
     parseIntegerInRange(value ?? "9000", 1, 65535)
   );
@@ -509,5 +553,8 @@ export function loadConfig(): Config {
       logLevel,
       debugMessageMaxLength,
     },
+    logFiles: logDir
+      ? { dir: logDir, retentionDays: logRetentionDays }
+      : undefined,
   };
 }

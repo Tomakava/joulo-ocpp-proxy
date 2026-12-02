@@ -268,6 +268,9 @@ effect there.
 | `SECONDARY_CSMS_APPEND_CHARGE_POINT_ID` | No | `true` | `true`/`false`; when `true`, append the charge point ID to secondary URLs (the `mapped_charger_id` for mapped secondaries). Config file: `secondary_csms_append_charge_point_id` |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, or `error` |
 | `LOG_DEBUG_MESSAGE_MAX_LENGTH` | No | `120` | Max char length for debug payload summaries. `0` or empty disables truncation |
+| `LOG_DIR` | No | — | Folder for daily log files, e.g. `/data/logs`. Unset or empty: no files. See [Log files](#log-files) |
+| `LOG_RETENTION_DAYS` | No | `30` | Delete log files older than this many days. `0` keeps them forever |
+| `TZ` | No | UTC | Time zone of the `time` in log lines and of when a new day's log file starts, e.g. `Europe/Amsterdam` |
 
 \* Required if not set in the config file, unless `primary_csms_routes` is configured. Environment variables take precedence over the config file. Secondary mirroring requires the JSON config file — there is no env-var equivalent for `charger_mappings`.
 
@@ -356,14 +359,56 @@ Send a copy of all OCPP messages to an audit system for regulatory compliance.
 Logs are structured JSON written to stdout/stderr:
 
 ```json lines
-{"time":"2026-04-07T10:00:00.000Z","level":"info","tag":"proxy","msg":"proxy listening","port":9000,"primary":"wss://csms.example.com/ocpp","secondaries":[]}
-{"time":"2026-04-07T10:00:01.000Z","level":"info","tag":"CHARGER-001","msg":"session started","primary":"wss://csms.example.com/ocpp","secondaries":[],"protocol":"ocpp1.6"}
-{"time":"2026-04-07T10:00:01.500Z","level":"debug","tag":"CHARGER-001","msg":"charger → proxy","message":"[OCPP CALL] (abc123): [2, \"abc123\", \"BootNotification\", {\"chargePointVendor\":\"Acme\"}]"}
+{"time":"2026-04-07T12:00:00.000+02:00","level":"info","tag":"proxy","msg":"proxy listening","port":9000,"primary":"wss://csms.example.com/ocpp","secondaries":[]}
+{"time":"2026-04-07T12:00:01.000+02:00","level":"info","tag":"connection","msg":"session started","primary":"wss://csms.example.com/ocpp","secondaries":[],"protocol":"ocpp1.6","chargePointId":"CHARGER-001"}
+{"time":"2026-04-07T12:00:01.500+02:00","level":"debug","tag":"connection","msg":"charger → proxy","message":"[OCPP CALL] (abc123): [2, \"abc123\", \"BootNotification\", {\"chargePointVendor\":\"Acme\"}]","chargePointId":"CHARGER-001"}
 ```
+
+`time` is in the time zone set by `TZ`, with its offset (`+00:00` without
+`TZ`). `tag` names the part of the proxy that wrote the line (`proxy`, `config`,
+`state`, `connection`). Every line about a charger carries its
+`chargePointId`, so `jq 'select(.chargePointId=="CHARGER-001")'` picks out one
+charger.
 
 Set `LOG_LEVEL=debug` for OCPP payload summaries (including message-type-prefixed payloads for troubleshooting).
 Set `LOG_DEBUG_MESSAGE_MAX_LENGTH` to a positive integer to cap logged `message` values in debug output.
 Leave it unset for the default, or set it to `0` or empty to disable truncation.
+
+### Log files
+
+Set `LOG_DIR` (config file: `log_dir`) to also write every log line to daily
+files, one folder per charger:
+
+```
+/data/logs/
+  proxy/2026-12-02.log                 ← startup, config, lines about no charger
+  chargers/CHARGER-001/2026-12-01.log
+  chargers/CHARGER-001/2026-12-02.log  ← today, written as it happens
+```
+
+- The lines are the same JSON as on stdout, at the same `LOG_LEVEL`; stdout is
+  unchanged.
+- Files older than `LOG_RETENTION_DAYS` (default 30) are deleted, and so are
+  charger folders left empty; `0` keeps files forever. Files are not
+  compressed.
+- A line goes into the file for the date in its own `time`, so a new file
+  starts at midnight in the `TZ` time zone (UTC without `TZ`).
+- Characters other than `A-Z a-z 0-9 . _ -` in a charge point ID are
+  percent-encoded in its folder name (`CP:001` → `CP%3A001`). The ID is taken
+  from the URL as sent, so a charger connecting as `/CP%20001` gets the folder
+  `CP%2520001`.
+- Folder names assume a case-sensitive file system, as on Linux: on macOS or
+  Windows, `CP001` and `cp001` would share a folder.
+- At most 32 files are kept open; a charger that hasn't logged for 15 minutes
+  has its file closed until its next line.
+- If a file can't be written (full disk, no permission), the proxy reports it
+  once on stderr and carries on.
+- Don't delete or move today's file while the proxy runs: lines go on to the
+  open file, not a new one, until the next day or the charger's next line
+  after 15 quiet minutes.
+
+With the bundled `docker-compose.yml`, `LOG_DIR=/data/logs` puts the files in
+`./data/logs` on the host.
 
 ## Building the Docker image
 

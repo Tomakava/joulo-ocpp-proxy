@@ -151,6 +151,34 @@ expect. Switch back to `info` afterwards; debug logging is verbose.
 How many characters of each OCPP message are shown in debug logs. The default
 is 120. Set `0` to show complete messages, e.g. to see full meter values.
 
+### Log folder
+
+Leave empty (default) to keep logs only in the **Log** tab. Set `/config/logs`
+to also save every log line in a file per day, with one folder per charger:
+`chargers/<charger ID>/2026-12-02.log`. Lines that are not about a charger go
+to `proxy/`.
+
+`/config` is this app's own folder, which Home Assistant keeps in
+`/addon_configs/<id>_joulo_ocpp_proxy`, so the files are in
+`/addon_configs/<id>_joulo_ocpp_proxy/logs`. Open and download them with the
+**Samba share** app (as a network folder on your computer) or the **Studio
+Code Server** app (right-click a file → **Download**). Use `/config/logs`:
+other folders give a `failed to open log file` error in the log, or are lost
+when the app restarts.
+
+Log files are left out of Home Assistant backups.
+
+Don't delete today's file while the app runs: the rest of the day's lines
+would be lost until the charger has been quiet for 15 minutes.
+
+A new file starts at midnight in Home Assistant's time zone, which is also the
+time shown in each line.
+
+### Keep log files for (days)
+
+Log files older than this are deleted. The default is 30; `0` keeps them
+forever.
+
 ## What secondaries can do
 
 | Command from a secondary | Result |

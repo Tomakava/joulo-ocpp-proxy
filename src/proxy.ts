@@ -55,8 +55,9 @@ export function startProxy(config: Config) {
 
     const primaryCsms = selectPrimary(config, routePath);
     if (!primaryCsms) {
+      // Not chargePointId: that would give every refused ID its own log folder.
       log.warn("rejected connection: no primary CSMS for this path", {
-        chargePointId,
+        requestedChargePointId: chargePointId,
         path: routePath,
       });
       ws.close(1008, "Unknown URL path");

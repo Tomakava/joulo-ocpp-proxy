@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.0.25
+
+- New option **Log folder**: also save the log in a file per day, with one
+  folder per charger (`chargers/<charger ID>/2026-12-02.log`) and one for lines
+  about no charger (`proxy/`). Off by default.
+  Set it to `/config/logs` to find the files in
+  `/addon_configs/<id>_joulo_ocpp_proxy/logs`, reachable with the Samba share
+  or Studio Code Server apps. Log files are left out of backups.
+- New option **Keep log files for (days)**: files older than this are deleted
+  (default 30, `0` keeps them forever).
+- Every log line about a charger now has a `chargePointId` field. Lines written
+  by the charger connection now have `"tag": "connection"` instead of the
+  charger ID; a search or filter on `tag` for a charger ID should use
+  `chargePointId` instead.
+- The `time` in each log line is now in Home Assistant's time zone with its
+  offset, such as `2026-12-02T23:04:51.589+02:00`, instead of UTC.
+
 ## 1.0.24
 
 - New option **Primary routes**: chargers can be sent to different primaries

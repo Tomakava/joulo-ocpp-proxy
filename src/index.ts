@@ -1,5 +1,6 @@
 import type { Config } from "./config";
 import { loadConfig } from "./config";
+import { FileLogWriter } from "./file-log-writer";
 import { configureLogger, createLogger } from "./logger";
 import { startProxy } from "./proxy";
 
@@ -16,5 +17,15 @@ try {
   process.exit(1);
 }
 
-configureLogger(config.loggerConfig);
+const logFiles = config.logFiles ? new FileLogWriter(config.logFiles) : undefined;
+configureLogger({ ...config.loggerConfig, entryWriter: logFiles });
+if (logFiles && config.logFiles) {
+  logFiles.start();
+  createLogger("proxy").info("writing log files", {
+    ...config.logFiles,
+    // The zone that decides each file's date: TZ, or UTC without it.
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  });
+}
+
 startProxy(config);

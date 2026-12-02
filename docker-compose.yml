@@ -18,4 +18,9 @@ services:
     # config.example.json. Environment variables take precedence over it.
     # environment:
     #   - CONFIG_FILE=/data/config.json
+    # Daily log files, one folder per charger, in ./data/logs. TZ makes a new
+    # file start at local midnight instead of UTC.
+    #   - LOG_DIR=/data/logs
+    #   - LOG_RETENTION_DAYS=30
+    #   - TZ=Europe/Amsterdam
     restart: unless-stopped

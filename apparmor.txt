@@ -22,6 +22,10 @@ profile joulo_ocpp_proxy flags=(attach_disconnected,mediate_deleted) {
   /data/ r,
   /data/state.json rw,
   /data/state.json.tmp rw,
+  # Log files (log_dir): only below the app's own /config/logs folder.
+  /config/ r,
+  /config/logs/ rw,
+  /config/logs/** rwk,
   /bin/sh r,
   /bin/busybox r,
   /tmp/** rw,

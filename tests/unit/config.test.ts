@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { join, resolve } from "path";
 
 import {
   afterAll,
@@ -23,6 +23,8 @@ describe("loadConfig", () => {
     "SECONDARY_CSMS_APPEND_CHARGE_POINT_ID",
     "LOG_LEVEL",
     "LOG_DEBUG_MESSAGE_MAX_LENGTH",
+    "LOG_DIR",
+    "LOG_RETENTION_DAYS",
     "PORT",
   ] as const;
 
@@ -128,6 +130,11 @@ describe("loadConfig", () => {
       expectedCause: 'Invalid integer: "abc"',
     },
     {
+      envName: "LOG_RETENTION_DAYS",
+      value: "-1",
+      expectedCause: 'Value must be an integer between 0 and 36500: "-1"',
+    },
+    {
       envName: "PRIMARY_CSMS_APPEND_CHARGE_POINT_ID",
       value: "yes",
       expectedCause:
@@ -189,6 +196,38 @@ describe("loadConfig", () => {
       { url: "ws://secondary-a.local/ocpp", appendChargePointId: false },
       { url: "ws://secondary-b.local/ocpp", appendChargePointId: false },
     ]);
+  });
+
+  describe("log files", () => {
+    beforeEach(() => {
+      vi.stubEnv("PRIMARY_CSMS_URL", "wss://primary.example/ws");
+    });
+
+    it("are off unless LOG_DIR is set", () => {
+      expect(loadConfig().logFiles).toBeUndefined();
+    });
+
+    it("are off when LOG_DIR is empty", () => {
+      vi.stubEnv("LOG_DIR", "  ");
+
+      expect(loadConfig().logFiles).toBeUndefined();
+    });
+
+    it("keep 30 days by default", () => {
+      vi.stubEnv("LOG_DIR", "/data/logs");
+
+      expect(loadConfig().logFiles).toEqual({
+        dir: resolve("/data/logs"),
+        retentionDays: 30,
+      });
+    });
+
+    it("read the retention from LOG_RETENTION_DAYS, 0 keeping files forever", () => {
+      vi.stubEnv("LOG_DIR", "/data/logs");
+      vi.stubEnv("LOG_RETENTION_DAYS", "0");
+
+      expect(loadConfig().logFiles?.retentionDays).toBe(0);
+    });
   });
 
   describe("config file", () => {
@@ -258,6 +297,19 @@ describe("loadConfig", () => {
         expect(loadConfig().loggerConfig.debugMessageMaxLength).toBe(expected);
       }
     );
+
+    it("reads the log file settings from the config file", () => {
+      writeConfigFile({
+        primary_csms_url: "wss://primary.example/ws",
+        log_dir: "/data/logs",
+        log_retention_days: 90,
+      });
+
+      expect(loadConfig().logFiles).toEqual({
+        dir: resolve("/data/logs"),
+        retentionDays: 90,
+      });
+    });
 
     it("reads the append charge point id flags from the config file", () => {
       writeConfigFile({
